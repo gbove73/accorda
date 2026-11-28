@@ -53,7 +53,9 @@ export function detectPitch(
 
   tau = correctOctave(centered, analysisRate, normalized, tau, maxTau);
   const refinedTau = parabolicInterpolation(normalized, tau, minTau, maxTau);
-  const frequency = analysisRate / refinedTau;
+  const frequency = refinedTau < 48
+    ? sampleRate / refineFullRatePeriod(input, refinedTau * 2)
+    : analysisRate / refinedTau;
   if (frequency < settings.minFrequency || frequency > settings.maxFrequency) return null;
 
   const periodicity = Math.max(0, Math.min(1, 1 - normalized[tau]));
@@ -61,6 +63,22 @@ export function detectPitch(
   const confidence = Math.max(0, Math.min(1, periodicity * 0.86 + harmonicScore * 0.14));
 
   return { confidence, frequency, periodicity, rms };
+}
+
+function refineFullRatePeriod(samples: Float32Array, estimatedPeriod: number) {
+  const center = Math.round(estimatedPeriod);
+  const first = center - 3;
+  const last = center + 3;
+  const error = new Float64Array(last + 1);
+  const length = samples.length - last;
+  for (let lag = first; lag <= last; lag += 1) {
+    for (let index = 0; index < length; index += 1) {
+      const delta = samples[index] - samples[index + lag];
+      error[lag] += delta * delta;
+    }
+  }
+  const best = findGlobalMinimum(error, first, last);
+  return best === null ? estimatedPeriod : parabolicInterpolation(error, best, first, last);
 }
 
 /** Rimuove la componente continua e dimezza il campionamento con un filtro box. */
@@ -72,7 +90,7 @@ function centerAndDownsample(input: Float32Array) {
     power += sample * sample;
   }
   const mean = sum / input.length;
-  const rms = Math.sqrt(power / input.length);
+  const rms = Math.sqrt(Math.max(0, power / input.length - mean * mean));
   const centered = new Float32Array(Math.floor(input.length / 2));
   for (let index = 0; index < centered.length; index += 1) {
     centered[index] = ((input[index * 2] - mean) + (input[index * 2 + 1] - mean)) * 0.5;

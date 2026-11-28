@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { detectPitch } from '@/lib/pitch-detector';
+import { stabilizePitch, type PitchTrack } from '@/lib/pitch-stabilizer';
 import {
   detectPolyphonicPitches,
   type PolyphonicPitchDetection,
@@ -43,8 +44,7 @@ type AudioResources = {
   stream: MediaStream;
 };
 
-const ANALYSIS_INTERVAL_MS = 46;
-const NOTE_WINDOW_SIZE = 9;
+const ANALYSIS_INTERVAL_MS = 36;
 const POLYPHONIC_ANALYSIS_INTERVAL_MS = 120;
 const POLYPHONIC_FFT_SIZE = 32_768;
 const POLYPHONIC_WINDOW_SIZE = 3;
@@ -69,14 +69,13 @@ export function useTuner({
   const [error, setError] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const audioResourcesRef = useRef<AudioResources | null>(null);
-  const noteWindowRef = useRef<number[]>([]);
   const polyphonicWindowsRef = useRef<number[][]>([]);
   const activeModeRef = useRef<ActiveTunerMode>('precision');
   const automaticModeCandidateRef = useRef<{
     frames: number;
     mode: ActiveTunerMode;
   } | null>(null);
-  const smoothedNoteRef = useRef<number | null>(null);
+  const pitchTrackRef = useRef<PitchTrack | null>(null);
   const lastFrameAtRef = useRef(0);
   const lastSignalAtRef = useRef(0);
   const optionsRef = useRef({
@@ -98,9 +97,8 @@ export function useTuner({
   }, [maxFrequency, minFrequency, mode, sensitivity, targetFrequencies]);
 
   const resetMeasurements = useCallback(() => {
-    noteWindowRef.current = [];
     polyphonicWindowsRef.current = [];
-    smoothedNoteRef.current = null;
+    pitchTrackRef.current = null;
     lastSignalAtRef.current = 0;
     activeModeRef.current = 'precision';
     automaticModeCandidateRef.current = null;
@@ -170,6 +168,8 @@ export function useTuner({
 
       audioResourcesRef.current = { analyser, context, frameId: 0, stream };
       setIsListening(true);
+      let samples = new Float32Array(analyser.fftSize);
+      let lastPrecisionAt = 0;
 
       function analysePrecisionFrame(
         samples: Float32Array,
@@ -178,7 +178,7 @@ export function useTuner({
       ) {
         const precisionSamples = samples.length === 8192
           ? samples
-          : samples.slice(samples.length - 8192);
+          : samples.subarray(samples.length - 8192);
         const gate = 0.0018 + ((100 - currentOptions.sensitivity) / 70) * 0.012;
         const result = detectPitch(precisionSamples, context.sampleRate, {
           maxFrequency: currentOptions.maxFrequency,
@@ -189,8 +189,7 @@ export function useTuner({
         if (result && result.confidence >= 0.55) {
           return publishPrecisionMeasurement(result, timestamp);
         } else if (timestamp - lastSignalAtRef.current > 360) {
-          noteWindowRef.current = [];
-          smoothedNoteRef.current = null;
+          pitchTrackRef.current = null;
           setDetection(null);
         }
         return false;
@@ -201,24 +200,17 @@ export function useTuner({
         timestamp: number,
       ) {
         const rawNote = 69 + 12 * Math.log2(result.frequency / 440);
-        const noteWindow = [...noteWindowRef.current, rawNote].slice(-NOTE_WINDOW_SIZE);
-        noteWindowRef.current = noteWindow;
-        const medianNote = median(noteWindow);
-        const previousNote = smoothedNoteRef.current;
-        const smoothing = result.confidence > 0.88 ? 0.46 : 0.3;
-        const smoothedNote = previousNote === null
-          ? medianNote
-          : previousNote + (medianNote - previousNote) * smoothing;
-        smoothedNoteRef.current = smoothedNote;
+        const previous = pitchTrackRef.current;
+        const track = stabilizePitch(previous, rawNote, result.confidence, timestamp);
+        pitchTrackRef.current = track;
+        if (track.pendingNote !== undefined) return true;
         lastSignalAtRef.current = timestamp;
 
-        const spread = standardDeviation(
-          noteWindow.map((note) => (note - medianNote) * 100),
-        );
+        const spread = standardDeviation(track.notes) * 100;
         setPolyphonicDetections([]);
         setDetection({
           confidence: result.confidence,
-          frequency: 440 * 2 ** ((smoothedNote - 69) / 12),
+          frequency: 440 * 2 ** ((track.note - 69) / 12),
           measuredAt: timestamp,
           rms: result.rms,
           stability: Math.max(0, 100 - spread * 5.2),
@@ -236,9 +228,9 @@ export function useTuner({
         const requiredFftSize = canAnalyzePolyphonic ? POLYPHONIC_FFT_SIZE : 8192;
         if (resources.analyser.fftSize !== requiredFftSize) {
           resources.analyser.fftSize = requiredFftSize;
-          noteWindowRef.current = [];
+          samples = new Float32Array(requiredFftSize);
           polyphonicWindowsRef.current = [];
-          smoothedNoteRef.current = null;
+          pitchTrackRef.current = null;
         }
 
         const analysisInterval = canAnalyzePolyphonic
@@ -246,7 +238,6 @@ export function useTuner({
           : ANALYSIS_INTERVAL_MS;
         if (timestamp - lastFrameAtRef.current >= analysisInterval) {
           lastFrameAtRef.current = timestamp;
-          const samples = new Float32Array(resources.analyser.fftSize);
           resources.analyser.getFloatTimeDomainData(samples);
           const gate = 0.0018 + ((100 - currentOptions.sensitivity) / 70) * 0.012;
 
@@ -293,6 +284,7 @@ export function useTuner({
               );
               if (detectedStringCount < requiredPolyphonicStringCount) {
                 precisionWasAnalyzed = true;
+                lastPrecisionAt = timestamp;
                 hasDominantNote = detectedStringCount > 1 && dominantPitch
                   ? publishPrecisionMeasurement(
                       {
@@ -325,12 +317,21 @@ export function useTuner({
               }
             } else {
               if (!precisionWasAnalyzed) {
+                lastPrecisionAt = timestamp;
                 analysePrecisionFrame(samples, timestamp, currentOptions);
               }
             }
           } else {
             analysePrecisionFrame(samples, timestamp, currentOptions);
           }
+        } else if (
+          canAnalyzePolyphonic && currentOptions.mode === 'auto' &&
+          activeModeRef.current === 'precision' &&
+          timestamp - lastPrecisionAt >= ANALYSIS_INTERVAL_MS
+        ) {
+          lastPrecisionAt = timestamp;
+          resources.analyser.getFloatTimeDomainData(samples);
+          analysePrecisionFrame(samples, timestamp, currentOptions);
         }
 
         // Il callback si auto-programma finché `stop` non rimuove le risorse audio.

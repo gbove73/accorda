@@ -80,3 +80,21 @@ function pseudoRandom(index: number) {
   const raw = Math.sin((index + 1) * 12.9898) * 43_758.5453;
   return (raw - Math.floor(raw)) * 2 - 1;
 }
+
+void test('mantiene precisione sulle note acute a 44,1 e 48 kHz', () => {
+  for (const sampleRate of [44_100, 48_000]) {
+    for (const frequency of [880.4, 1318.51, 1975.53]) {
+      const samples = Float32Array.from({ length: SAMPLE_COUNT }, (_, index) => {
+        const phase = 2 * Math.PI * frequency * index / sampleRate;
+        return Math.sin(phase) + 0.19 * Math.sin(phase * 2) + 0.05;
+      });
+      const result = detectPitch(samples, sampleRate);
+      assert.ok(result);
+      assert.ok(Math.abs(1200 * Math.log2(result.frequency / frequency)) < 1);
+    }
+  }
+});
+
+void test('scarta un ingresso con sola componente continua', () => {
+  assert.equal(detectPitch(new Float32Array(SAMPLE_COUNT).fill(0.5), SAMPLE_RATE), null);
+});

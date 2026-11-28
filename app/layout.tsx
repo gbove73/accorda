@@ -13,11 +13,15 @@ const geistMono = Geist_Mono({
 });
 
 const assetPrefix = process.env.ACCORDA_STATIC_EXPORT === 'true' ? '/accorda' : '';
+const canonical = assetPrefix ? 'https://gianlucabove.it/accorda/' : 'https://accorda.gianlucab.chatgpt.site/';
+const title = 'Accorda — Accordatore cromatico e polifonico';
+const description = 'Accordatore online cromatico e polifonico per chitarra, basso, ukulele, violino e mandolino. Analisi audio privata, direttamente nel browser.';
 
 export const metadata: Metadata = {
-  title: 'Accorda — Accordatore cromatico e polifonico',
-  description:
-    'Accordatore online cromatico e polifonico per chitarra, basso, ukulele, violino e mandolino. Analisi audio privata, direttamente nel browser.',
+  title,
+  description,
+  alternates: { canonical },
+  openGraph: { title, description, url: canonical, type: 'website', locale: 'it_IT' },
   icons: {
     icon: `${assetPrefix}/favicon.svg`,
   },
