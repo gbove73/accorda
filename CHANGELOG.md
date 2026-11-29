@@ -6,6 +6,14 @@ progetto adotta [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
+### Added
+
+- Due stili del manico, con evidenziazione delle corde in base all'accordatura.
+- Visualizzazione strobo per la nota singola e bip facoltativo a corda centrata.
+- Salvataggio automatico delle preferenze nel browser.
+
 ## [1.0.1] - 2026-09-09
 
 ### Fixed

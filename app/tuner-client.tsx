@@ -49,6 +49,8 @@ const PRECISION_TOLERANCE_CENTS = 1;
 const POLYPHONIC_TOLERANCE_CENTS = 2;
 const POLYPHONIC_LED_CENTS = [20, 15, 10, 5, 0, -5, -10, -15, -20];
 
+const SETTINGS_KEY = 'accorda.settings.v1';
+
 type HoldState = {
   index: number;
   startedAt: number;
@@ -63,10 +65,53 @@ export default function TunerClient() {
   const [referencePitch, setReferencePitch] = useState(440);
   const [sensitivity, setSensitivity] = useState(72);
   const [mode, setMode] = useState<TunerMode>('auto');
+  const [neck, setNeck] = useState<'fender' | 'gibson'>('fender');
+  const [strobe, setStrobe] = useState(false);
+  const [beep, setBeep] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [isChangelogOpen, setIsChangelogOpen] = useState(false);
   const [tunedStrings, setTunedStrings] = useState<Set<number>>(new Set());
   const [history, setHistory] = useState<number[]>([]);
   const holdStateRef = useRef<HoldState | null>(null);
+  const polyphonicHoldRef = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
+        const savedPreset = INSTRUMENT_PRESETS.find((item) => item.id === saved?.presetId);
+        if (savedPreset) setPresetId(savedPreset.id);
+        if (saved?.mode === 'auto' || saved?.mode === 'precision' ||
+            (saved?.mode === 'polyphonic' && (savedPreset ?? INSTRUMENT_PRESETS[0]).strings.length > 1)) {
+          setMode(saved.mode);
+        }
+        if (Number.isInteger(saved?.referencePitch) && saved.referencePitch >= 415 && saved.referencePitch <= 466) {
+          setReferencePitch(saved.referencePitch);
+        }
+        if (Number.isInteger(saved?.sensitivity) && saved.sensitivity >= 30 && saved.sensitivity <= 100) {
+          setSensitivity(saved.sensitivity);
+        }
+        setNeck(saved?.neck === 'gibson' ? 'gibson' : 'fender');
+        setStrobe(saved?.mode === 'precision' && saved?.strobe === true);
+        setBeep(saved?.beep === true);
+      } catch {
+        // Il sito resta utilizzabile anche se il browser blocca la memoria locale.
+      }
+      setSettingsLoaded(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+        presetId, referencePitch, sensitivity, mode, neck, strobe, beep,
+      }));
+    } catch {
+      // Le impostazioni rimangono attive per la sessione corrente.
+    }
+  }, [settingsLoaded, presetId, referencePitch, sensitivity, mode, neck, strobe, beep]);
 
   useEffect(() => {
     if (!isChangelogOpen) return;
@@ -93,6 +138,7 @@ export default function TunerClient() {
   );
   const {
     activeMode,
+    playCenteredBeep,
     detection,
     error,
     isListening,
@@ -116,14 +162,17 @@ export default function TunerClient() {
     setTunedStrings(new Set());
     setHistory([]);
     holdStateRef.current = null;
+    polyphonicHoldRef.current.clear();
     resetMeasurements();
   }, [mode, resetMeasurements]);
-  const handleModeChange = useCallback((nextMode: TunerMode) => {
+  const handleModeChange = useCallback((nextMode: TunerMode, useStrobe = false) => {
     if (nextMode === 'polyphonic' && preset.strings.length < 2) return;
     resetMeasurements();
     setHistory([]);
     holdStateRef.current = null;
+    polyphonicHoldRef.current.clear();
     setMode(nextMode);
+    setStrobe(useStrobe);
   }, [preset.strings.length, resetMeasurements]);
 
   useTunerWebMcp({
@@ -197,7 +246,7 @@ export default function TunerClient() {
   }, [detectedCents, detectedFrequency]);
 
   useEffect(() => {
-    if (!detection || !assistedTarget) {
+    if (displayMode === 'polyphonic' || !detection || !assistedTarget) {
       holdStateRef.current = null;
       return;
     }
@@ -224,14 +273,39 @@ export default function TunerClient() {
     }
 
     if (now - currentHold.startedAt >= 650) {
-      setTunedStrings((current) => {
-        // Restituire lo stesso insieme evita un nuovo render quando la corda è già confermata.
-        if (current.has(assistedTarget.index)) return current;
-        return new Set(current).add(assistedTarget.index);
-      });
+      setTunedStrings((current) => new Set(current).add(assistedTarget.index));
+      if (beep) playCenteredBeep();
       holdStateRef.current = null;
     }
-  }, [assistedTarget, detection, tunedStrings]);
+  }, [assistedTarget, beep, detection, displayMode, playCenteredBeep, tunedStrings]);
+
+  useEffect(() => {
+    if (displayMode !== 'polyphonic') {
+      polyphonicHoldRef.current.clear();
+      return;
+    }
+    const confirmed: number[] = [];
+    preset.strings.forEach((_, index) => {
+      const result = polyphonicDetections[index];
+      if (!result || Math.abs(result.cents) > POLYPHONIC_TOLERANCE_CENTS ||
+          result.stability < 64 || tunedStrings.has(index)) {
+        polyphonicHoldRef.current.delete(index);
+        return;
+      }
+      const startedAt = polyphonicHoldRef.current.get(index) ?? result.measuredAt;
+      polyphonicHoldRef.current.set(index, startedAt);
+      if (result.measuredAt - startedAt >= 650) confirmed.push(index);
+    });
+    if (!confirmed.length) return;
+    const frame = requestAnimationFrame(() => {
+      setTunedStrings((current) => new Set([...current, ...confirmed]));
+      if (beep) {
+        polyphonicHoldRef.current.clear();
+        playCenteredBeep();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [beep, displayMode, playCenteredBeep, polyphonicDetections, preset.strings, tunedStrings]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -390,6 +464,30 @@ export default function TunerClient() {
             ))}
           </NativeSelect>
 
+          <label className="field-label neck-label" htmlFor="neck-style">Stile del manico</label>
+          <NativeSelect
+            className="w-full"
+            id="neck-style"
+            value={neck}
+            onChange={(event) => setNeck(event.target.value === 'gibson' ? 'gibson' : 'fender')}
+          >
+            <NativeSelectOption value="fender">Fender</NativeSelectOption>
+            <NativeSelectOption value="gibson">Gibson</NativeSelectOption>
+          </NativeSelect>
+
+          {preset.strings.length > 0 && (
+            <NeckDisplay
+              style={neck}
+              strings={preset.strings}
+              active={preset.strings.map((_, index) => displayMode === 'polyphonic'
+                ? Boolean(polyphonicDetections[index])
+                : assistedTarget?.index === index)}
+              centered={preset.strings.map((_, index) => displayMode === 'polyphonic'
+                ? getPolyphonicTone(polyphonicDetections[index]?.cents) === 'perfect'
+                : assistedTarget?.index === index && isInTune)}
+            />
+          )}
+
           <div className="string-list" aria-label="Corde dell'accordatura selezionata">
             {preset.strings.length > 0 ? (
               preset.strings.map((string, index) => {
@@ -444,6 +542,8 @@ export default function TunerClient() {
                 type="button"
                 onClick={() => {
                   setTunedStrings(new Set());
+                  holdStateRef.current = null;
+                  polyphonicHoldRef.current.clear();
                   resetMeasurements();
                 }}
               >
@@ -468,20 +568,31 @@ export default function TunerClient() {
             <legend className="sr-only">Modalità di accordatura</legend>
             <button
               className={mode === 'auto' ? 'is-selected' : ''}
+              aria-pressed={mode === 'auto'}
               type="button"
               onClick={() => handleModeChange('auto')}
             >
               Auto
             </button>
             <button
-              className={mode === 'precision' ? 'is-selected' : ''}
+              className={mode === 'precision' && !strobe ? 'is-selected' : ''}
+              aria-pressed={mode === 'precision' && !strobe}
               type="button"
               onClick={() => handleModeChange('precision')}
             >
               Ago · singola
             </button>
             <button
+              className={strobe ? 'is-selected' : ''}
+              aria-pressed={strobe}
+              type="button"
+              onClick={() => handleModeChange('precision', true)}
+            >
+              Strobo
+            </button>
+            <button
               className={mode === 'polyphonic' ? 'is-selected' : ''}
+              aria-pressed={mode === 'polyphonic'}
               type="button"
               disabled={preset.strings.length < 2}
               onClick={() => handleModeChange('polyphonic')}
@@ -508,7 +619,7 @@ export default function TunerClient() {
                 <strong>{detection ? `${formatSigned(cents)} cent` : 'Suona una nota pulita e sostenuta'}</strong>
               </div>
 
-              <div className="dial" aria-label={`Deviazione ${formatSigned(cents)} cent`}>
+              {strobe ? <StrobeDisplay cents={cents} hasSignal={Boolean(detection)} /> : <div className="dial" aria-label={`Deviazione ${formatSigned(cents)} cent`}>
                 <div className="dial-aura" />
                 <div className="dial-ticks" aria-hidden="true">
                   {DIAL_TICKS.map((tick) => (
@@ -525,18 +636,7 @@ export default function TunerClient() {
                 <span className="dial-label dial-flat">♭ BASSA</span>
                 <span className="dial-label dial-center">0</span>
                 <span className="dial-label dial-sharp">ALTA ♯</span>
-              </div>
-
-              <div className="strobe" aria-hidden="true">
-                <div
-                  className={`strobe-track${detection ? ' is-moving' : ''}`}
-                  style={{
-                    animationDirection: cents < 0 ? 'reverse' : 'normal',
-                    animationDuration: `${Math.max(0.28, 2.2 - Math.min(50, Math.abs(cents)) * 0.035)}s`,
-                    animationPlayState: isInTune || !detection ? 'paused' : 'running',
-                  }}
-                />
-              </div>
+              </div>}
 
               <div className="history-card">
                 <div className="history-heading">
@@ -575,12 +675,18 @@ export default function TunerClient() {
             </div>
           </div>
 
+          <fieldset className="tuner-preferences">
+            <legend className="sr-only">Preferenze dell’accordatore</legend>
+            <label><input type="checkbox" checked={beep}
+              onChange={(event) => setBeep(event.target.checked)} /> Bip a corda centrata</label>
+          </fieldset>
+
           <div className="metrics-grid">
             {displayMode === 'polyphonic' ? (
               <>
                 <Metric label="Corde rilevate" value={polyphonicDetections.filter(Boolean).length.toString()} unit={`/${preset.strings.length}`} />
                 <Metric label="Corde centrate" value={polyphonicTunedCount.toString()} unit={`/${preset.strings.length}`} tone={isPolyphonicInTune ? 'perfect' : 'idle'} />
-                <Metric label="Tolleranza" value="±1" unit="cent" />
+                <Metric label="Tolleranza" value={`±${POLYPHONIC_TOLERANCE_CENTS}`} unit="cent" />
                 <Metric label="Finestra" value="683" unit="ms" />
               </>
             ) : (
@@ -682,6 +788,73 @@ export default function TunerClient() {
         <p>Accorda · Web Audio API</p>
       </footer>
     </main>
+  );
+}
+
+function NeckDisplay({ style, strings, active, centered }: {
+  style: 'fender' | 'gibson';
+  strings: InstrumentString[];
+  active: boolean[];
+  centered: boolean[];
+}) {
+  const split = Math.ceil(strings.length / 2);
+  const rows = style === 'fender' ? strings.length : split;
+  return (
+    <figure className={`neck-figure neck-${style}`}>
+      <div className="headstock" aria-hidden="true">
+        <div className="headstock-wood" />
+        {strings.map((string, index) => {
+          const right = style === 'gibson' && index >= split;
+          const row = style === 'fender' ? index : right ? strings.length - 1 - index : index;
+          return (
+            <span
+              key={index}
+              className={`headstock-peg${right ? ' peg-right' : ''}${active[index] ? ' is-active' : ''}${centered[index] ? ' is-centered' : ''}`}
+              style={{ top: `${13 + (row / Math.max(1, rows - 1)) * 71}%` }}
+            >{string.note}</span>
+          );
+        })}
+      </div>
+      <div className="neck-frets" aria-hidden="true">
+        {strings.map((_, index) => (
+          <span key={index} className={centered[index] ? 'is-centered' : active[index] ? 'is-active' : ''}
+            style={{ width: `${2.8 - index * 1.6 / Math.max(1, strings.length - 1)}px` }} />
+        ))}
+      </div>
+      <figcaption>{strings.filter((_, index) => active[index]).map((string) => string.note).join(' · ') || 'Nessuna corda rilevata'}</figcaption>
+    </figure>
+  );
+}
+
+function StrobeDisplay({ cents, hasSignal }: { cents: number; hasSignal: boolean }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const speedRef = useRef(0);
+  useEffect(() => {
+    speedRef.current = hasSignal && Math.abs(cents) > PRECISION_TOLERANCE_CENTS
+      ? Math.sign(cents) * Math.min(210, Math.abs(cents) * 6)
+      : 0;
+  }, [cents, hasSignal]);
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    let offset = 0;
+    let previous = performance.now();
+    let frame = requestAnimationFrame(drift);
+    function drift(now: number) {
+      offset = (offset + speedRef.current * Math.min(0.05, (now - previous) / 1000)) % 35;
+      previous = now;
+      if (trackRef.current) trackRef.current.style.transform = `translateX(${offset}px)`;
+      frame = requestAnimationFrame(drift);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <div className="strobe-display">
+      <div className="strobe" aria-hidden="true">
+        <div ref={trackRef} className={`strobe-track${hasSignal ? ' is-moving' : ''}`} />
+      </div>
+      <div className="strobe-scale" aria-hidden="true"><span>← Bassa</span><span>Centrata</span><span>Alta →</span></div>
+    </div>
   );
 }
 

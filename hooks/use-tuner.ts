@@ -78,6 +78,7 @@ export function useTuner({
   const pitchTrackRef = useRef<PitchTrack | null>(null);
   const lastFrameAtRef = useRef(0);
   const lastSignalAtRef = useRef(0);
+  const ignoreInputUntilRef = useRef(0);
   const optionsRef = useRef({
     maxFrequency,
     minFrequency,
@@ -100,6 +101,7 @@ export function useTuner({
     polyphonicWindowsRef.current = [];
     pitchTrackRef.current = null;
     lastSignalAtRef.current = 0;
+    ignoreInputUntilRef.current = 0;
     activeModeRef.current = 'precision';
     automaticModeCandidateRef.current = null;
     setDetection(null);
@@ -136,6 +138,29 @@ export function useTuner({
     resetMeasurements();
     setIsListening(false);
   }, [resetMeasurements]);
+
+  const playCenteredBeep = useCallback(() => {
+    const context = audioResourcesRef.current?.context;
+    if (!context || context.state !== 'running') return;
+
+    // Finestra di esclusione per tenere il bip fuori anche dal buffer polifonico.
+    ignoreInputUntilRef.current = performance.now() + 120 +
+      (POLYPHONIC_FFT_SIZE / context.sampleRate) * 1000;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const now = context.currentTime;
+    oscillator.frequency.value = 1320;
+    oscillator.connect(gain).connect(context.destination);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.075, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.10);
+    oscillator.start(now);
+    oscillator.stop(now + 0.10);
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gain.disconnect();
+    };
+  }, []);
 
   const start = useCallback(async () => {
     if (audioResourcesRef.current) return;
@@ -221,6 +246,11 @@ export function useTuner({
       function analyseFrame(timestamp: number) {
         const resources = audioResourcesRef.current;
         if (!resources) return;
+
+        // Il callback si auto-programma finché `stop` non rimuove le risorse audio.
+        // oxlint-disable-next-line react/react-compiler
+        resources.frameId = requestAnimationFrame(analyseFrame);
+        if (timestamp < ignoreInputUntilRef.current) return;
 
         const currentOptions = optionsRef.current;
         const canAnalyzePolyphonic =
@@ -334,9 +364,6 @@ export function useTuner({
           analysePrecisionFrame(samples, timestamp, currentOptions);
         }
 
-        // Il callback si auto-programma finché `stop` non rimuove le risorse audio.
-        // oxlint-disable-next-line react/react-compiler
-        resources.frameId = requestAnimationFrame(analyseFrame);
       }
 
       audioResourcesRef.current.frameId = requestAnimationFrame(analyseFrame);
@@ -367,6 +394,7 @@ export function useTuner({
     error,
     isListening,
     polyphonicDetections,
+    playCenteredBeep,
     resetMeasurements,
     start,
     stop,
