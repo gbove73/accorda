@@ -798,66 +798,41 @@ export default function TunerClient() {
   );
 }
 
-const HEADSTOCK_PHOTOS = {
-  fender: {
-    model: 'Fender Stratocaster',
-    file: 'fender-stratocaster.jpg',
-    width: 960,
-    height: 720,
-    author: 'Arjun',
-    source: 'https://commons.wikimedia.org/wiki/File:Strat_headstock2.jpg',
-    license: 'dominio pubblico',
-    licenseUrl: 'https://commons.wikimedia.org/wiki/Commons:Public_domain',
-    positions: [[51, 94], [43, 81], [37, 67], [28, 55], [21, 43], [16, 33]],
-  },
-  gibson: {
-    model: 'Gibson Les Paul Standard',
-    file: 'gibson-les-paul.jpg',
-    width: 720,
-    height: 960,
-    author: 'Ethan Prater e Clusternote',
-    source: 'https://commons.wikimedia.org/wiki/File:Gibson_Custom_50th_Anniversary_1959_Les_Paul_Standard_headstock.jpg',
-    license: 'CC BY 2.0',
-    licenseUrl: 'https://creativecommons.org/licenses/by/2.0/',
-    positions: [[16, 66], [16, 48], [16, 31], [83, 31], [83, 48], [83, 66]],
-  },
-};
-
 function NeckDisplay({ style, strings, states }: {
   style: 'fender' | 'gibson';
   strings: InstrumentString[];
   states: { active: boolean; centered: boolean }[];
 }) {
-  const photo = HEADSTOCK_PHOTOS[style];
-  const hasSixStrings = strings.length === photo.positions.length;
+  const columnSize = Math.ceil(strings.length / 2);
   const markers = strings.map((string, index) => {
-    const [left, top] = hasSixStrings ? photo.positions[index] : [];
     const { active, centered } = states[index];
     return (
       <span
         key={index}
         className={`headstock-peg${active ? ' is-active' : ''}${centered ? ' is-centered' : ''}`}
-        style={hasSixStrings ? { left: `${left}%`, top: `${top}%` } : undefined}
-      >{string.note}{centered && <Check size={12} />}</span>
+      >
+        {string.note}
+        <span className="headstock-peg-check">{centered && <Check size={12} />}</span>
+      </span>
     );
   });
   return (
     <figure className="neck-figure">
-      <div className={`headstock-photo headstock-photo-${style}`}>
-        {/* oxlint-disable-next-line nextjs/no-img-element */}
-        <img src={`./manici/${photo.file}`} width={photo.width} height={photo.height}
-          alt={`Paletta e meccaniche di una ${photo.model}`} />
-        {hasSixStrings && <div className="headstock-overlay" aria-hidden="true">{markers}</div>}
-      </div>
-      {!hasSixStrings && <div className="headstock-notes" aria-hidden="true">{markers}</div>}
-      <figcaption>
-        <div className="neck-legend">
-          <span className="neck-legend-active">Corda rilevata</span>
-          <span className="neck-legend-centered">Corda centrata</span>
+      <div className="neck-layout">
+        <div className="headstock-notes" aria-hidden="true">{markers.slice(0, columnSize).reverse()}</div>
+        <div className={`cartoon-neck cartoon-neck-${style}`} aria-hidden="true">
+          <div className="cartoon-fretboard"><span /></div>
+          <div className="cartoon-headstock" />
+          <div className="cartoon-strings" />
+          <div className="cartoon-tuners">
+            {Array.from({ length: 6 }, (_, index) => <i key={index} />)}
+          </div>
         </div>
-        <small className="headstock-credit">
-          <a href={photo.source}>Foto di {photo.author}</a> · <a href={photo.licenseUrl}>{photo.license}</a>
-        </small>
+        <div className="headstock-notes" aria-hidden="true">{markers.slice(columnSize)}</div>
+      </div>
+      <figcaption className="neck-legend">
+        <span className="neck-legend-active">Corda rilevata</span>
+        <span className="neck-legend-centered">Corda centrata</span>
       </figcaption>
     </figure>
   );
