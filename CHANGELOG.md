@@ -6,12 +6,6 @@ progetto adotta [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
-## [1.1.2] - 2026-11-30
-
-### Changed
-
-- Manici illustrati in stile cartone animato con note allineate in due colonne simmetriche.
-
 ## [1.1.1] - 2026-11-29
 
 ### Changed
