@@ -6,6 +6,14 @@ progetto adotta [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-11-29
+
+### Changed
+
+- Fotografie di una Fender Stratocaster e di una Gibson Les Paul Standard.
+- Verde evidente per le corde centrate sul manico e nell'elenco, con legenda.
+- Il manico conserva l'indicazione delle corde confermate nella sessione.
+
 ## [1.1.0] - 2026-11-29
 
 ### Added

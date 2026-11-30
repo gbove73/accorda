@@ -16,7 +16,7 @@ type TunerSettings = {
 type UseTunerWebMcpOptions = TunerSettings & {
   setMode: (mode: TunerMode) => void;
   setPresetId: (presetId: string) => void;
-  setReferencePitch: Dispatch<SetStateAction<number>>;
+  setReferencePitch: (value: number) => void;
   setSensitivity: Dispatch<SetStateAction<number>>;
 };
 

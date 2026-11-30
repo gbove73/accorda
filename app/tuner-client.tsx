@@ -175,6 +175,16 @@ export default function TunerClient() {
     setStrobe(useStrobe);
   }, [preset.strings.length, resetMeasurements]);
 
+  const handleReferenceChange = useCallback((value: number) => {
+    if (value === referencePitch) return;
+    setReferencePitch(value);
+    setTunedStrings(new Set());
+    setHistory([]);
+    holdStateRef.current = null;
+    polyphonicHoldRef.current.clear();
+    resetMeasurements();
+  }, [referencePitch, resetMeasurements]);
+
   useTunerWebMcp({
     mode,
     presetId,
@@ -182,7 +192,7 @@ export default function TunerClient() {
     sensitivity,
     setMode: handleModeChange,
     setPresetId: handlePresetChange,
-    setReferencePitch,
+    setReferencePitch: handleReferenceChange,
     setSensitivity,
   });
 
@@ -224,6 +234,18 @@ export default function TunerClient() {
   const isPolyphonicInTune =
     hasCompletePolyphonicSnapshot && polyphonicTunedCount === preset.strings.length;
   const displayMode = mode === 'auto' ? activeMode : mode;
+  const stringStates = preset.strings.map((_, index) => {
+    const polyphonic = polyphonicDetections[index];
+    const active = displayMode === 'polyphonic'
+      ? Boolean(polyphonic)
+      : assistedTarget?.index === index;
+    const centered = active
+      ? displayMode === 'polyphonic'
+        ? getPolyphonicTone(polyphonic?.cents) === 'perfect'
+        : isInTune
+      : tunedStrings.has(index);
+    return { active, centered };
+  });
   const hasSignal = displayMode === 'polyphonic' ? hasPolyphonicSignal : Boolean(detection);
   const dialAngle = Math.max(-50, Math.min(50, cents)) * 1.02;
   const historyPoints = history
@@ -332,9 +354,7 @@ export default function TunerClient() {
 
   const status = getTuningStatus({ cents, hasSignal: Boolean(detection), isInTune });
   const selectedTone = assistedTarget?.string ?? preset.strings[0] ?? null;
-  const completedStringCount = displayMode === 'polyphonic'
-    ? polyphonicTunedCount
-    : tunedStrings.size;
+  const completedStringCount = stringStates.filter((state) => state.centered).length;
   const stageTone = displayMode === 'polyphonic'
     ? (isPolyphonicInTune ? 'perfect' : 'idle')
     : status.tone;
@@ -479,12 +499,7 @@ export default function TunerClient() {
             <NeckDisplay
               style={neck}
               strings={preset.strings}
-              active={preset.strings.map((_, index) => displayMode === 'polyphonic'
-                ? Boolean(polyphonicDetections[index])
-                : assistedTarget?.index === index)}
-              centered={preset.strings.map((_, index) => displayMode === 'polyphonic'
-                ? getPolyphonicTone(polyphonicDetections[index]?.cents) === 'perfect'
-                : assistedTarget?.index === index && isInTune)}
+              states={stringStates}
             />
           )}
 
@@ -493,22 +508,14 @@ export default function TunerClient() {
               preset.strings.map((string, index) => {
                 const frequency = midiToFrequency(string.midi, referencePitch);
                 const polyphonicResult = polyphonicDetections[index];
-                const isActive = displayMode === 'polyphonic'
-                  ? Boolean(polyphonicResult)
-                  : assistedTarget?.index === index;
-                const isComplete = displayMode === 'polyphonic'
-                  ? Boolean(
-                      polyphonicResult &&
-                        Math.abs(polyphonicResult.cents) <= POLYPHONIC_TOLERANCE_CENTS,
-                    )
-                  : tunedStrings.has(index);
+                const { active: isActive, centered: isComplete } = stringStates[index];
                 return (
                   <button
                     className={`string-row${isActive ? ' is-active' : ''}${isComplete ? ' is-complete' : ''}`}
                     key={`${string.note}-${index}`}
                     type="button"
                     onClick={() => playReferenceTone(frequency)}
-                    aria-label={`Riproduci la corda ${string.note}, ${frequency.toFixed(2)} hertz`}
+                    aria-label={`Riproduci la corda ${string.note}${isComplete ? ', centrata' : ''}, ${frequency.toFixed(2)} hertz`}
                   >
                     <span className="string-state" aria-hidden="true">
                       {isComplete ? <Check /> : index + 1}
@@ -711,7 +718,7 @@ export default function TunerClient() {
               step={1}
               value={[referencePitch]}
               onValueChange={(value) =>
-                setReferencePitch(typeof value === 'number' ? value : (value[0] ?? 440))
+                handleReferenceChange(typeof value === 'number' ? value : (value[0] ?? 440))
               }
               aria-label="Frequenza di riferimento del La quattro"
             />
@@ -721,7 +728,7 @@ export default function TunerClient() {
                   className={referencePitch === value ? 'is-selected' : ''}
                   key={value}
                   type="button"
-                  onClick={() => setReferencePitch(value)}
+                  onClick={() => handleReferenceChange(value)}
                 >
                   {value}
                 </button>
@@ -791,37 +798,67 @@ export default function TunerClient() {
   );
 }
 
-function NeckDisplay({ style, strings, active, centered }: {
+const HEADSTOCK_PHOTOS = {
+  fender: {
+    model: 'Fender Stratocaster',
+    file: 'fender-stratocaster.jpg',
+    width: 960,
+    height: 720,
+    author: 'Arjun',
+    source: 'https://commons.wikimedia.org/wiki/File:Strat_headstock2.jpg',
+    license: 'dominio pubblico',
+    licenseUrl: 'https://commons.wikimedia.org/wiki/Commons:Public_domain',
+    positions: [[51, 94], [43, 81], [37, 67], [28, 55], [21, 43], [16, 33]],
+  },
+  gibson: {
+    model: 'Gibson Les Paul Standard',
+    file: 'gibson-les-paul.jpg',
+    width: 720,
+    height: 960,
+    author: 'Ethan Prater e Clusternote',
+    source: 'https://commons.wikimedia.org/wiki/File:Gibson_Custom_50th_Anniversary_1959_Les_Paul_Standard_headstock.jpg',
+    license: 'CC BY 2.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/2.0/',
+    positions: [[16, 66], [16, 48], [16, 31], [83, 31], [83, 48], [83, 66]],
+  },
+};
+
+function NeckDisplay({ style, strings, states }: {
   style: 'fender' | 'gibson';
   strings: InstrumentString[];
-  active: boolean[];
-  centered: boolean[];
+  states: { active: boolean; centered: boolean }[];
 }) {
-  const split = Math.ceil(strings.length / 2);
-  const rows = style === 'fender' ? strings.length : split;
+  const photo = HEADSTOCK_PHOTOS[style];
+  const hasSixStrings = strings.length === photo.positions.length;
+  const markers = strings.map((string, index) => {
+    const [left, top] = hasSixStrings ? photo.positions[index] : [];
+    const { active, centered } = states[index];
+    return (
+      <span
+        key={index}
+        className={`headstock-peg${active ? ' is-active' : ''}${centered ? ' is-centered' : ''}`}
+        style={hasSixStrings ? { left: `${left}%`, top: `${top}%` } : undefined}
+      >{string.note}{centered && <Check size={12} />}</span>
+    );
+  });
   return (
-    <figure className={`neck-figure neck-${style}`}>
-      <div className="headstock" aria-hidden="true">
-        <div className="headstock-wood" />
-        {strings.map((string, index) => {
-          const right = style === 'gibson' && index >= split;
-          const row = style === 'fender' ? index : right ? strings.length - 1 - index : index;
-          return (
-            <span
-              key={index}
-              className={`headstock-peg${right ? ' peg-right' : ''}${active[index] ? ' is-active' : ''}${centered[index] ? ' is-centered' : ''}`}
-              style={{ top: `${13 + (row / Math.max(1, rows - 1)) * 71}%` }}
-            >{string.note}</span>
-          );
-        })}
+    <figure className="neck-figure">
+      <div className={`headstock-photo headstock-photo-${style}`}>
+        {/* oxlint-disable-next-line nextjs/no-img-element */}
+        <img src={`./manici/${photo.file}`} width={photo.width} height={photo.height}
+          alt={`Paletta e meccaniche di una ${photo.model}`} />
+        {hasSixStrings && <div className="headstock-overlay" aria-hidden="true">{markers}</div>}
       </div>
-      <div className="neck-frets" aria-hidden="true">
-        {strings.map((_, index) => (
-          <span key={index} className={centered[index] ? 'is-centered' : active[index] ? 'is-active' : ''}
-            style={{ width: `${2.8 - index * 1.6 / Math.max(1, strings.length - 1)}px` }} />
-        ))}
-      </div>
-      <figcaption>{strings.filter((_, index) => active[index]).map((string) => string.note).join(' · ') || 'Nessuna corda rilevata'}</figcaption>
+      {!hasSixStrings && <div className="headstock-notes" aria-hidden="true">{markers}</div>}
+      <figcaption>
+        <div className="neck-legend">
+          <span className="neck-legend-active">Corda rilevata</span>
+          <span className="neck-legend-centered">Corda centrata</span>
+        </div>
+        <small className="headstock-credit">
+          <a href={photo.source}>Foto di {photo.author}</a> · <a href={photo.licenseUrl}>{photo.license}</a>
+        </small>
+      </figcaption>
     </figure>
   );
 }
