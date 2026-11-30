@@ -808,7 +808,6 @@ const HEADSTOCK_PHOTOS = {
     source: 'https://commons.wikimedia.org/wiki/File:Strat_headstock2.jpg',
     license: 'dominio pubblico',
     licenseUrl: 'https://commons.wikimedia.org/wiki/Commons:Public_domain',
-    positions: [[51, 94], [43, 81], [37, 67], [28, 55], [21, 43], [16, 33]],
   },
   gibson: {
     model: 'Gibson Les Paul Standard',
@@ -819,7 +818,6 @@ const HEADSTOCK_PHOTOS = {
     source: 'https://commons.wikimedia.org/wiki/File:Gibson_Custom_50th_Anniversary_1959_Les_Paul_Standard_headstock.jpg',
     license: 'CC BY 2.0',
     licenseUrl: 'https://creativecommons.org/licenses/by/2.0/',
-    positions: [[16, 66], [16, 48], [16, 31], [83, 31], [83, 48], [83, 66]],
   },
 };
 
@@ -829,27 +827,32 @@ function NeckDisplay({ style, strings, states }: {
   states: { active: boolean; centered: boolean }[];
 }) {
   const photo = HEADSTOCK_PHOTOS[style];
-  const hasSixStrings = strings.length === photo.positions.length;
+  const columnSize = style === 'fender' ? strings.length : Math.ceil(strings.length / 2);
   const markers = strings.map((string, index) => {
-    const [left, top] = hasSixStrings ? photo.positions[index] : [];
     const { active, centered } = states[index];
     return (
       <span
         key={index}
         className={`headstock-peg${active ? ' is-active' : ''}${centered ? ' is-centered' : ''}`}
-        style={hasSixStrings ? { left: `${left}%`, top: `${top}%` } : undefined}
-      >{string.note}{centered && <Check size={12} />}</span>
+      >
+        {string.note}
+        {centered && <Check className="headstock-peg-check" size={10} />}
+      </span>
     );
   });
   return (
     <figure className="neck-figure">
-      <div className={`headstock-photo headstock-photo-${style}`}>
-        {/* oxlint-disable-next-line nextjs/no-img-element */}
-        <img src={`./manici/${photo.file}`} width={photo.width} height={photo.height}
-          alt={`Paletta e meccaniche di una ${photo.model}`} />
-        {hasSixStrings && <div className="headstock-overlay" aria-hidden="true">{markers}</div>}
+      <div className="headstock-layout">
+        <div className={`headstock-photo headstock-photo-${style}`}>
+          {/* oxlint-disable-next-line nextjs/no-img-element */}
+          <img src={`./manici/${photo.file}`} width={photo.width} height={photo.height}
+            alt={`Paletta e meccaniche di una ${photo.model}`} />
+        </div>
+        <div className={`headstock-overlay headstock-overlay-${style}`} aria-hidden="true">
+          <div className="headstock-notes">{markers.slice(0, columnSize).reverse()}</div>
+          {style === 'gibson' && <div className="headstock-notes">{markers.slice(columnSize)}</div>}
+        </div>
       </div>
-      {!hasSixStrings && <div className="headstock-notes" aria-hidden="true">{markers}</div>}
       <figcaption>
         <div className="neck-legend">
           <span className="neck-legend-active">Corda rilevata</span>

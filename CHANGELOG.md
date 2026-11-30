@@ -6,6 +6,12 @@ progetto adotta [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-11-30
+
+### Changed
+
+- Note allineate accanto alle fotografie delle palette, in una colonna per Fender e in due colonne simmetriche per Gibson.
+
 ## [1.1.1] - 2026-11-29
 
 ### Changed

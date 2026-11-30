@@ -390,10 +390,34 @@ footer svg { height: 12px; width: 12px; }
 .headstock-photo { position: relative; width: 100%; margin: 0 auto; border-radius: 10px; overflow: hidden; }
 .headstock-photo-gibson { max-width: 168px; }
 .headstock-photo img { display: block; width: 100%; height: auto; }
-.headstock-overlay { position: absolute; inset: 0; }
-.headstock-overlay .headstock-peg { position: absolute; transform: translate(-50%, -50%); }
-.headstock-notes { display: flex; flex-wrap: wrap; justify-content: center; gap: .35rem; margin-top: .55rem; }
-.headstock-peg { --peg-color: #c9bcd4; display: inline-flex; align-items: center; justify-content: center; gap: .18rem; min-width: 2rem; min-height: 1.15rem; padding-inline: .3rem; color: #f5effe; background: #242034; border: 1px solid var(--peg-color); border-radius: 6px; font: 650 .7rem ui-monospace, monospace; }
+.headstock-layout { position: relative; }
+.headstock-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(2, 2.85rem);
+  justify-content: space-between;
+  align-content: center;
+  gap: .35rem;
+  padding-inline: .3rem;
+  pointer-events: none;
+}
+.headstock-notes { display: grid; grid-auto-rows: 1.55rem; align-content: start; gap: .35rem; }
+.headstock-overlay-fender { grid-template-columns: 2.85rem; }
+.headstock-overlay-fender .headstock-notes { grid-auto-rows: 1.15rem; gap: .2rem; }
+.headstock-peg {
+  --peg-color: #c9bcd4;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  color: #f5effe;
+  background: #242034;
+  border: 1px solid var(--peg-color);
+  border-radius: 6px;
+  font: 650 .7rem ui-monospace, monospace;
+}
+.headstock-peg-check { position: absolute; right: 1px; bottom: 1px; }
 .headstock-peg.is-active { --peg-color: #f9bf75; color: #211324; background: var(--peg-color); box-shadow: 0 0 10px var(--peg-color); }
 .headstock-peg.is-centered { --peg-color: var(--string-centered); color: #10231f; background: var(--peg-color); box-shadow: 0 0 10px var(--peg-color); }
 .neck-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: .35rem .8rem; }
